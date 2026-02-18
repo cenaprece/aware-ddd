@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8"/>
+  <title>Instrumento AWARE - Cálculo DDD</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body{font-family: Arial, sans-serif; margin:0; background:#f5f5f5;}
+    .topbar{background:#ffffff; padding:14px 18px; border-bottom:2px solid #c9c9c9;}
+    .topbar h1{margin:0; font-size:24px;}
+    .wrap{display:grid; grid-template-columns: 1fr 360px; gap:16px; padding:16px;}
+    .card{background:#fff; border:1px solid #cfcfcf; border-radius:8px; overflow:hidden;}
+    .card .hd{padding:10px 12px; background:#e9e3da; font-weight:bold; border-bottom:1px solid #cfcfcf;}
+    .card .bd{padding:12px;}
+    .grid{display:grid; grid-template-columns: 1fr 1fr; gap:10px;}
+    label{font-size:12px; font-weight:bold; display:block; margin-bottom:4px;}
+    input{width:100%; padding:7px; border:1px solid #cfcfcf; border-radius:6px;}
+    .btn{padding:10px 12px; background:#0b6b5c; color:white; border:none; border-radius:8px; cursor:pointer; font-weight:bold;}
+    .btn:disabled{opacity:.5; cursor:not-allowed;}
+    table{width:100%; border-collapse:collapse; font-size:12px;}
+    th,td{border:1px solid #000; padding:6px; vertical-align:top;}
+    thead th{background:#b39b82; color:#000; position:sticky; top:0; z-index:2;}
+    .col-aware.access{background:#00b050; color:#000; font-weight:bold; text-align:center;}
+    .col-aware.watch{background:#ffd966; color:#000; font-weight:bold; text-align:center;}
+    .col-aware.reserve{background:#ff4d4d; color:#000; font-weight:bold; text-align:center;}
+    .col-yellow{background:#ffd966; font-weight:bold; text-align:center;}
+    .scroll{max-height:72vh; overflow:auto;}
+    .rightBox table th{background:#f0f0f0; color:#000;}
+    .mono{font-variant-numeric: tabular-nums;}
+    .small{font-size:11px; color:#555;}
+    .filter{display:flex; gap:8px; align-items:center; margin-bottom:10px;}
+    .filter input{flex:1;}
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <h1>Instrumento AWARE - Cálculo DDD</h1>
+    <div class="small">Captura tipo Excel: edita solo “Consumo real de piezas”, se calculan gramos y DDD automáticamente.</div>
+  </div>
+
+  <div class="wrap">
+    <!-- IZQUIERDA: TABLA -->
+    <div class="card">
+      <div class="hd">Tabla 1. Listado de fármacos de interés y el código ATC</div>
+      <div class="bd">
+        <div class="filter">
+          <label style="margin:0;">Filtro</label>
+          <input id="filtro" placeholder="Busca por clave / antibiótico / ATC / AWaRe..."/>
+          <button class="btn" id="btnGuardar">Guardar lote</button>
+        </div>
+
+        <div class="scroll">
+          <table id="tabla">
+            <thead>
+              <tr>
+                <th style="width:120px;">Clave</th>
+                <th style="width:160px;">Antibiótico</th>
+                <th>Descripción</th>
+                <th style="width:110px;">AWaRe</th>
+                <th style="width:90px;">Código ATC</th>
+                <th style="width:130px;">Consumo real<br/>de piezas</th>
+                <th style="width:140px;">Gramos consumidos<br/>(F*K)</th>
+                <th style="width:70px;">ATC</th>
+                <th style="width:90px;">DDD/ATC<br/>(G/H)</th>
+                <th style="width:110px;">Gramos por pieza</th>
+              </tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- DERECHA: VARIABLES + RESUMEN + PASTEL -->
+    <div class="card rightBox">
+      <div class="hd">Parámetros & Resumen</div>
+      <div class="bd">
+        <div class="grid">
+          <div>
+            <label>Mes</label>
+            <input id="mes" placeholder="Ej. Abril 2025">
+          </div>
+          <div>
+            <label>OOAD/UMAE</label>
+            <input id="unidad" placeholder="Ej. CECAN">
+          </div>
+          <div>
+            <label>Camas ocupadas</label>
+            <input id="camas" type="number" min="0" value="0">
+          </div>
+          <div>
+            <label>Días</label>
+            <input id="dias" type="number" min="0" value="0">
+          </div>
+        </div>
+
+        <div style="margin-top:14px;">
+          <table>
+            <tr><th>Clasificación</th><th>Sumatoria (DDD)</th><th>%</th></tr>
+            <tr><td><b>Access</b></td><td class="mono" id="sumAccess">0</td><td class="mono" id="pAccess">0%</td></tr>
+            <tr><td><b>Watch</b></td><td class="mono" id="sumWatch">0</td><td class="mono" id="pWatch">0%</td></tr>
+            <tr><td><b>Reserve</b></td><td class="mono" id="sumReserve">0</td><td class="mono" id="pReserve">0%</td></tr>
+            <tr><td><b>Total</b></td><td class="mono" id="sumTotal">0</td><td class="mono">100%</td></tr>
+          </table>
+        </div>
+
+        <div style="margin-top:14px;">
+          <canvas id="pie"></canvas>
+        </div>
+
+        <div class="small" style="margin-top:10px;">
+          Fórmulas replicadas del Excel: G = F*K, DDD = G/H.
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+let catalogo = [];
+let chart = null;
+
+function fmt(x){
+  const v = Number(x || 0);
+  return v.toFixed(6).replace(/\.?0+$/,'');
+}
+
+function awareClass(a){
+  const t = (a||"").toLowerCase();
+  if(t.includes("access")) return "access";
+  if(t.includes("reserve")) return "reserve";
+  return "watch";
+}
+
+function recalcularResumen(){
+  let a=0,w=0,r=0;
+  for(const row of catalogo){
+    const ddd = Number(row.__ddd || 0);
+    if(row.aware === "Access") a += ddd;
+    else if(row.aware === "Reserve") r += ddd;
+    else w += ddd;
+  }
+  const total = a+w+r;
+  const pa = total>0 ? (a/total*100) : 0;
+  const pw = total>0 ? (w/total*100) : 0;
+  const pr = total>0 ? (r/total*100) : 0;
+
+  document.getElementById("sumAccess").textContent = fmt(a);
+  document.getElementById("sumWatch").textContent  = fmt(w);
+  document.getElementById("sumReserve").textContent= fmt(r);
+  document.getElementById("sumTotal").textContent  = fmt(total);
+
+  document.getElementById("pAccess").textContent = pa.toFixed(0) + "%";
+  document.getElementById("pWatch").textContent  = pw.toFixed(0) + "%";
+  document.getElementById("pReserve").textContent= pr.toFixed(0) + "%";
+
+  // Chart.js
+  const data = [a,w,r];
+  if(!chart){
+    const ctx = document.getElementById("pie");
+    chart = new Chart(ctx, {
+      type: "pie",
+      data: {
+        labels: ["Access","Watch","Reserve"],
+        datasets: [{ data }]
+      }
+    });
+  } else {
+    chart.data.datasets[0].data = data;
+    chart.update();
+  }
+}
+
+function construirTabla(filtro=""){
+  const tb = document.getElementById("tbody");
+  tb.innerHTML = "";
+  const f = (filtro||"").toLowerCase().trim();
+
+  for(const row of catalogo){
+    const hay = !f || (
+      row.clave.toLowerCase().includes(f) ||
+      row.antibiotico.toLowerCase().includes(f) ||
+      row.codigo_atc.toLowerCase().includes(f) ||
+      row.aware.toLowerCase().includes(f)
+    );
+    if(!hay) continue;
+
+    const tr = document.createElement("tr");
+
+    const tdA = document.createElement("td"); tdA.textContent = row.clave; tr.appendChild(tdA);
+    const tdB = document.createElement("td"); tdB.textContent = row.antibiotico; tr.appendChild(tdB);
+    const tdC = document.createElement("td"); tdC.textContent = row.descripcion; tr.appendChild(tdC);
+
+    const tdD = document.createElement("td");
+    tdD.textContent = row.aware;
+    tdD.className = "col-aware " + awareClass(row.aware);
+    tr.appendChild(tdD);
+
+    const tdE = document.createElement("td"); tdE.textContent = row.codigo_atc; tr.appendChild(tdE);
+
+    // F consumo piezas (editable)
+    const tdF = document.createElement("td");
+    const inp = document.createElement("input");
+    inp.type = "number";
+    inp.min = "0";
+    inp.step = "1";
+    inp.value = row.__piezas || 0;
+    inp.addEventListener("input", () => {
+      const piezas = Number(inp.value || 0);
+      row.__piezas = piezas;
+
+      // Fórmulas Excel:
+      const gramos = piezas * Number(row.gramos_por_pieza || 0);
+      row.__gramos = gramos;
+
+      const atc = Number(row.atc_num || 0);
+      const ddd = atc>0 ? (gramos/atc) : 0;
+      row.__ddd = ddd;
+
+      tdG.textContent = fmt(gramos);
+      tdI.textContent = fmt(ddd);
+
+      recalcularResumen();
+    });
+    tdF.appendChild(inp);
+    tr.appendChild(tdF);
+
+    // G gramos consumidos
+    const tdG = document.createElement("td");
+    tdG.className="mono";
+    tdG.textContent = fmt(row.__gramos || 0);
+    tr.appendChild(tdG);
+
+    // H atc num
+    const tdH = document.createElement("td");
+    tdH.className="mono";
+    tdH.textContent = row.atc_num ?? "";
+    tr.appendChild(tdH);
+
+    // I DDD
+    const tdI = document.createElement("td");
+    tdI.className="mono";
+    tdI.textContent = fmt(row.__ddd || 0);
+    tr.appendChild(tdI);
+
+    // K gramos por pieza
+    const tdK = document.createElement("td");
+    tdK.className="col-yellow mono";
+    tdK.textContent = row.gramos_por_pieza ?? 0;
+    tr.appendChild(tdK);
+
+    tb.appendChild(tr);
+  }
+}
+
+async function cargar(){
+  const res = await fetch("/catalogo");
+  catalogo = await res.json();
+
+  // Inicializa campos calculados
+  for(const row of catalogo){
+    row.__piezas = 0;
+    row.__gramos = 0;
+    row.__ddd = 0;
+  }
+
+  construirTabla("");
+  recalcularResumen();
+}
+
+document.getElementById("filtro").addEventListener("input", (e)=>{
+  construirTabla(e.target.value);
+});
+
+document.getElementById("btnGuardar").addEventListener("click", async ()=>{
+  const mes = document.getElementById("mes").value || "";
+  const unidad = document.getElementById("unidad").value || "";
+  const camas = Number(document.getElementById("camas").value || 0);
+  const dias  = Number(document.getElementById("dias").value || 0);
+
+  // Guarda solo filas con piezas > 0
+  const detalles = catalogo
+    .filter(r => Number(r.__piezas || 0) > 0)
+    .map(r => ({
+      clave: r.clave,
+      antibiotico: r.antibiotico,
+      codigo_atc: r.codigo_atc,
+      aware: r.aware,
+      consumo_piezas: Number(r.__piezas || 0),
+      gramos_por_pieza: Number(r.gramos_por_pieza || 0),
+      atc_num: r.atc_num
+    }));
+
+  if(detalles.length === 0){
+    alert("No hay consumos capturados (piezas > 0).");
+    return;
+  }
+
+  const payload = { mes, unidad, camas, dias, detalles };
+
+  const resp = await fetch("/guardar_lote", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(payload)
+  });
+
+  const out = await resp.json();
+  if(out.ok){
+    alert(`Guardado OK. captura_id=${out.captura_id} filas=${out.filas_guardadas}`);
+  } else {
+    alert("Error al guardar.");
+  }
+});
+
+cargar();
+</script>
+</body>
+</html>
