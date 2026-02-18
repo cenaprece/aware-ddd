@@ -1,5 +1,6 @@
 # main.py
 from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -13,6 +14,9 @@ from aware_catalog import cargar_catalogo
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
+
+app.mount("/static", StaticFiles(directory="static"), name="static")
+
 templates = Jinja2Templates(directory="templates")
 
 EXCEL_PATH = Path(__file__).parent / "EXCEL_DDD.xlsx"
